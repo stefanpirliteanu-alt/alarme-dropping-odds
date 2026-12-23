@@ -16,6 +16,8 @@ const THRESH_PP = 3.0;       // scadere brusca intre citiri (puncte procentuale)
 const HOUR_PP = 5.0;         // miscare mare intr-o ora
 const WATCH_PP = 2.0;        // miscare moderata (doar in status, nu pe Telegram)
 const COOLDOWN_SEC = 3600;   // aceeasi selectie, maxim o alarma pe ora
+const SPORTS = { soccer: "⚽", tennis: "🎾", darts: "🎯", handball: "🤾", mma: "🥊" };
+const VIRTUAL = /esoccer|e-soccer|efootball|ebasketball|virtual|gt leagues/i;
 
 function ppDrop(oldO, newO) {
   return (1 / newO - 1 / oldO) * 100;
@@ -36,16 +38,28 @@ function fmtKickoff(koSec) {
 
 function selName(q, m) {
   const parts = [q.group_name || "Piata"];
-  if (q.label) {
-    parts.push({ Draw: "Egal", Yes: "Da", No: "Nu" }[q.label] || q.label);
-  } else if (q.side === "O" || q.side === "U") {
-    parts.push((q.side === "O" ? "Peste " : "Sub ") + (q.line ?? ""));
-  } else if (q.side === "H" || q.side === "A") {
-    parts.push((q.side === "H" ? m.home : m.away) + " " + (q.handicap ?? q.line ?? ""));
+  const side = q.side || "";
+  const isOver = side === "Over" || side === "O";
+  const isUnder = side === "Under" || side === "U";
+  if (isOver || isUnder) {
+    // Totals: side = Over/Under, line = numarul (ex. Goals Over/Under, 2.5)
+    parts.push((isOver ? "Peste " : "Sub ") + (q.line ?? ""));
+  } else if (q.label) {
+    let label = { Draw: "Egal", Yes: "Da", No: "Nu" }[q.label] || q.label;
+    label = label.replace(/^Over\b/, "Peste").replace(/^Under\b/, "Sub");
+    // Team Total Goals: side = echipa, label = Over/Under + linia
+    if (side && side !== "H" && side !== "A" && !label.includes(side)) {
+      parts.push(side);
+    }
+    parts.push(label);
+  } else if (side === "H" || side === "A") {
+    parts.push((side === "H" ? m.home : m.away) + " " + (q.handicap ?? q.line ?? ""));
+  } else if (side) {
+    parts.push(side + (q.line ? " " + q.line : "") + (q.handicap ? " " + q.handicap : ""));
   } else if (q.line) {
     parts.push(String(q.line));
   }
-  if (q.n2) parts.push(q.n2);
+  if (q.n2 && !parts.join(" ").includes(q.n2)) parts.push(q.n2);
   return parts.join(" · ");
 }
 
@@ -57,6 +71,8 @@ function buildBoard(data, nowSec) {
   let matches = 0;
   for (const m of data.matches || []) {
     if (m.in_play) continue;
+    if (m.sport && !SPORTS[m.sport]) continue;   // doar fotbal, tenis, darts, handbal, MMA/UFC
+    if (VIRTUAL.test(m.league || "")) continue;  // fara meciuri virtuale
     let ko = null;
     if (m.kickoff_utc) {
       const t = Date.parse(m.kickoff_utc);
@@ -133,6 +149,7 @@ function detect(board, kept, st, nowSec) {
     if (top.tier < 2) { watches++; continue; }
     const m = meta[top.key].m;
     alarms.push({
+      icon: SPORTS[m.sport] || "⚽",
       home: m.home, away: m.away, league: m.league || "",
       ko: meta[top.key].ko,
       sels: group.filter((x) => x.tier >= 2).slice(0, 4).map((x) => ({
@@ -165,7 +182,7 @@ async function sendTelegram(env, text) {
 
 function alarmText(a) {
   const lines = [
-    "⚽ " + a.home + " – " + a.away,
+    a.icon + " " + a.home + " – " + a.away,
     (a.league ? a.league + " · " : "") + (a.ko ? "start " + fmtKickoff(a.ko) : ""),
     "",
   ];
@@ -220,7 +237,7 @@ async function runOnce(env, nowMs) {
 
   let data;
   try {
-    const r = await fetch("https://moviodds.com/odds?sport=soccer", {
+    const r = await fetch("https://moviodds.com/odds?sport=all", {
       headers: { "X-API-Key": env.MOVIODDS_KEY, Accept: "application/json" },
     });
     if (!r.ok) {
