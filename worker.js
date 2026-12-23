@@ -209,6 +209,8 @@ function detect(board, kept, st, nowSec) {
     // sau la confirmare corelata: >=2 piete ale meciului scad >=3 pp.
     // O singura piata la 3 pp e de obicei ajustare de linie, nu informatie.
     if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
+    // Tenis de masa: meciuri dese, cote volatile -> alarma doar la miscare uriasa
+    if (m.sport === "table_tennis" && !strong.some((x) => x.pp >= 8)) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
