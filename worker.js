@@ -206,6 +206,9 @@ function detect(board, kept, st, nowSec) {
     const lam = st.lastAlarmMatch[mid];
     if (lam && nowSec - lam.t <= 7200 && top.pp < lam.pp + 3) { watches++; continue; }
     const strong = group.filter((x) => x.tier >= 2);
+    // Semnale contradictorii (peste+sub sau ambele echipe scad): fara alarma.
+    const story = storyOf(strong.map((x) => ({ q: meta[x.key].q, pp: x.pp })), m);
+    if (story.startsWith("⚠️")) { watches++; continue; }
     // Alarma doar la miscare mare pe o piata (>=6 pp brusc sau >=8 pp/ora)
     // sau la confirmare corelata: >=2 piete ale meciului scad >=4,5 pp.
     if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
@@ -216,7 +219,7 @@ function detect(board, kept, st, nowSec) {
       home: m.home, away: m.away, league: m.league || "",
       ko: meta[top.key].ko,
       minsToKo: meta[top.key].ko ? Math.round((meta[top.key].ko - nowSec) / 60) : null,
-      story: storyOf(strong.map((x) => ({ q: meta[x.key].q, pp: x.pp })), m),
+      story,
       sels: strong.slice(0, 4).map((x) => ({
         name: selName(meta[x.key].q, m),
         oldO: x.oldO, newO: x.newO, pp: x.pp, ageMin: x.ageMin, label: x.label,
@@ -268,6 +271,8 @@ function alarmText(a) {
     "Merita doar daca Superbet mai are aproape de " + best.oldO.toFixed(2) +
     ". Daca a scazut si acolo spre " + best.newO.toFixed(2) + ", valoarea a disparut.",
     "Superbet: https://superbet.ro/cautare?query=" +
+      encodeURIComponent(a.home + " " + a.away),
+    "SofaScore: https://www.sofascore.com/search?q=" +
       encodeURIComponent(a.home + " " + a.away)
   );
   return lines.join("\n");
@@ -341,14 +346,16 @@ async function runOnce(env, nowMs) {
   const hadPrev = !!st.prev;
   const { alarms, watches } = detect(board, kept, st, nowSec);
 
-  for (const a of alarms) {
+  // Toate alarmele mari se trimit, fara limita per citire (decizia utilizatorului).
+  const ranked = [...alarms].sort((a, b) => b.sels[0].pp - a.sels[0].pp);
+  for (const a of ranked) {
     await sendTelegram(env, alarmText(a));
   }
   // Jurnal pentru masurare: fiecare alarma, cu contextul ei, ultimele 300
   st.log = st.log || [];
   for (const a of alarms) {
     st.log.push({
-      t: nowSec, sport: a.sport, home: a.home, away: a.away, league: a.league,
+      t: nowSec, sent: true, sport: a.sport, home: a.home, away: a.away, league: a.league,
       ko: a.ko, minsToKo: a.minsToKo, story: a.story,
       sels: a.sels.map((x) => ({ name: x.name, oldO: x.oldO, newO: x.newO,
         pp: Math.round(x.pp * 10) / 10, fereastra: x.label })),
@@ -416,7 +423,7 @@ export default {
       "Cereri MoviOdds luna asta: " + (st.counter.used || 0) + " / " + BUDGET_CAP,
       "",
       "Program: citire la 6 minute, 09:00-23:00 ora Romaniei.",
-      "Alarma pe Telegram la scadere >= 3 pp intre citiri sau >= 5 pp intr-o ora.",
+      "Alarma pe Telegram doar la cadere brusca intre citiri: >= 6 pp pe o piata sau >= 4,5 pp corelat pe >=2 piete (tenis de masa >= 10 pp).",
       "Test Telegram: deschide adresa asta cu /test la final.",
     ].join("\n");
     return new Response(body, {
