@@ -1,0 +1,11 @@
+name = "alarme-dropping-odds"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[triggers]
+crons = ["*/6 * * * *"]
+
+[[kv_namespaces]]
+binding = "STATE"
+id = "02d9dff3ed374af9874ceda8641e8db9"
