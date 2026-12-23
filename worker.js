@@ -12,8 +12,10 @@
 
 const BUDGET_CAP = 4800;     // plafon siguranta sub cele 5.000 cereri/luna
 const WINDOW_H = 12;         // doar meciuri care incep in urmatoarele 12h
-const THRESH_PP = 3.0;       // scadere brusca intre citiri (puncte procentuale)
-const HOUR_PP = 5.0;         // miscare mare intr-o ora
+const THRESH_PP = 4.0;       // scadere brusca intre citiri, o singura piata (pp)
+const HOUR_PP = 6.0;         // miscare mare intr-o ora (pp)
+const CORROB_PP = 3.0;       // de la 3 pp in sus, daca scad corelat >=2 piete ale meciului
+const MID_PP = 5.0;          // scadere in fereastra de ~25 min (steam: bani care intra treptat)
 const WATCH_PP = 2.0;        // miscare moderata (doar in status, nu pe Telegram)
 const COOLDOWN_SEC = 3600;   // aceeasi selectie, maxim o alarma pe ora
 const SPORTS = {
@@ -87,7 +89,7 @@ function buildBoard(data, nowSec) {
       const t = Date.parse(m.kickoff_utc);
       if (!Number.isNaN(t)) ko = t / 1000;
     }
-    if (ko !== null && (ko < nowSec + 300 || ko > nowSec + WINDOW_H * 3600)) continue;
+    if (ko !== null && (ko < nowSec + 12 * 60 || ko > nowSec + WINDOW_H * 3600)) continue; // sub 12 min nu mai apuci sa reactionezi
     let counted = false;
     for (const q of m.quotes || []) {
       const o = q.odds_dec;
@@ -102,7 +104,41 @@ function buildBoard(data, nowSec) {
   return { board, kept, matches };
 }
 
+
+// Traduce miscarile corelate ale aceluiasi meci intr-o singura poveste:
+// banii mari pe o informatie de ultima ora misca simultan 1X, X2, sub 2,5 etc.
+function storyOf(sels, m) {
+  const b = { home: 0, away: 0, draw: 0, up: 0, down: 0 };
+  for (const x of sels) {
+    const q = x.q, g = (q.group_name || "").toLowerCase();
+    const label = q.label || "", side = q.side || "", w = Math.min(x.pp, 8);
+    if (side === "Over" || side === "O" || /^Over\b/.test(label)) b.up += w;
+    else if (side === "Under" || side === "U" || /^Under\b/.test(label)) b.down += w;
+    else if (/both teams|ambele/.test(g)) { if (label === "Yes") b.up += w; else if (label === "No") b.down += w; }
+    else if (label === "Draw" || label === "Egal" || label === "X") b.draw += w;
+    else if (label === "1X" || (label.includes(m.home) && /draw|egal/i.test(label))) { b.home += w / 2; b.draw += w / 2; }
+    else if (label === "X2" || (label.includes(m.away) && /draw|egal/i.test(label))) { b.away += w / 2; b.draw += w / 2; }
+    else if (label === "12") { b.home += w / 2; b.away += w / 2; }
+    else if (label === m.home || side === "H" || side === m.home) b.home += w;
+    else if (label === m.away || side === "A" || side === m.away) b.away += w;
+  }
+  if (b.up > 2 && b.down > 2) return "⚠️ semnale contradictorii pe total (peste si sub scad simultan) — probabil miscare de linie, prudenta";
+  if (b.home > 3 && b.away > 3) return "⚠️ semnale contradictorii pe rezultat (ambele echipe scad) — probabil miscare de linie, prudenta";
+  const phrases = {
+    home: "banii merg pe gazde (" + m.home + ")",
+    away: "banii merg pe oaspeti (" + m.away + ")",
+    draw: "spre egal, meci strans",
+    up: "meci mai deschis, mai multe goluri/puncte",
+    down: "meci mai inchis, mai putine goluri/puncte",
+  };
+  const ranked = Object.keys(b).filter((k) => b[k] > 0).sort((x, y) => b[y] - b[x]);
+  if (!ranked.length) return "";
+  const top = b[ranked[0]];
+  return ranked.filter((k) => b[k] >= top * 0.4).slice(0, 2).map((k) => phrases[k]).join(" + ");
+}
+
 function detect(board, kept, st, nowSec) {
+  st.lastAlarmMatch = st.lastAlarmMatch || {};
   const meta = {};
   function resolveMeta(keys) {
     const want = new Set(keys);
@@ -133,9 +169,16 @@ function detect(board, kept, st, nowSec) {
   }
   compare(st.prev, "brusc", (pp, rel, age) =>
     pp >= (age > 20 ? THRESH_PP + 1 : THRESH_PP) && rel >= 3.5 ? 3
+    : pp >= CORROB_PP && rel >= 3 ? 2
     : pp >= WATCH_PP && rel >= 2.5 ? 1 : 0);
+  if (st.mid && st.mid !== st.prev) {
+    compare(st.mid, "~25 min", (pp, rel, age) =>
+      age < 18 ? 0
+      : pp >= MID_PP && rel >= 5 ? 3
+      : pp >= 3.5 && rel >= 4 ? 2 : 0);
+  }
   if (st.hour && st.hour !== st.prev) {
-    compare(st.hour, "1 ora", (pp, rel) => (pp >= HOUR_PP && rel >= 6 ? 2 : 0));
+    compare(st.hour, "1 ora", (pp, rel) => (pp >= HOUR_PP && rel >= 6 ? 3 : 0));
   }
 
   resolveMeta(Object.keys(moves));
@@ -157,15 +200,27 @@ function detect(board, kept, st, nowSec) {
     const top = group[0];
     if (top.tier < 2) { watches++; continue; }
     const m = meta[top.key].m;
+    // O singura alarma per meci: miscarile corelate (1X, apoi X2, apoi sub)
+    // sunt aceeasi poveste, nu alarme noi. Re-alarma doar la miscare mult mai mare.
+    const lam = st.lastAlarmMatch[mid];
+    if (lam && nowSec - lam.t <= 7200 && top.pp < lam.pp + 3) { watches++; continue; }
+    const strong = group.filter((x) => x.tier >= 2);
+    // Alarma doar la miscare mare pe o piata (>=4 pp brusc sau >=6 pp/ora)
+    // sau la confirmare corelata: >=2 piete ale meciului scad >=3 pp.
+    // O singura piata la 3 pp e de obicei ajustare de linie, nu informatie.
+    if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
     alarms.push({
-      icon: SPORTS[m.sport] || "⚽",
+      icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
       ko: meta[top.key].ko,
-      sels: group.filter((x) => x.tier >= 2).slice(0, 4).map((x) => ({
+      minsToKo: meta[top.key].ko ? Math.round((meta[top.key].ko - nowSec) / 60) : null,
+      story: storyOf(strong.map((x) => ({ q: meta[x.key].q, pp: x.pp })), m),
+      sels: strong.slice(0, 4).map((x) => ({
         name: selName(meta[x.key].q, m),
         oldO: x.oldO, newO: x.newO, pp: x.pp, ageMin: x.ageMin, label: x.label,
       })),
     });
+    st.lastAlarmMatch[mid] = { t: nowSec, pp: top.pp };
     for (const x of group) {
       if (x.tier >= 2) st.lastAlarm[x.key] = { t: nowSec, pp: x.pp };
     }
@@ -200,6 +255,10 @@ function alarmText(a) {
       "📉 " + s.name + ": " + s.oldO.toFixed(2) + " → " + s.newO.toFixed(2) +
       "  (−" + s.pp.toFixed(1) + " pp, " + s.label + ", acum " + Math.round(s.ageMin) + " min)"
     );
+  }
+  if (a.story) lines.push("", "🧭 Povestea: " + a.story);
+  if (a.minsToKo !== null && a.minsToKo <= 45) {
+    lines.push("⏰ Incepe in " + a.minsToKo + " min — miscare tarzie, de obicei cea mai informata (echipe de start / informatie de ultima ora). Daca Superbet mai are cota veche, acum sau deloc.");
   }
   const best = a.sels[0];
   lines.push(
@@ -283,8 +342,22 @@ async function runOnce(env, nowMs) {
   for (const a of alarms) {
     await sendTelegram(env, alarmText(a));
   }
+  // Jurnal pentru masurare: fiecare alarma, cu contextul ei, ultimele 300
+  st.log = st.log || [];
+  for (const a of alarms) {
+    st.log.push({
+      t: nowSec, sport: a.sport, home: a.home, away: a.away, league: a.league,
+      ko: a.ko, minsToKo: a.minsToKo, story: a.story,
+      sels: a.sels.map((x) => ({ name: x.name, oldO: x.oldO, newO: x.newO,
+        pp: Math.round(x.pp * 10) / 10, fereastra: x.label })),
+    });
+  }
+  if (st.log.length > 300) st.log = st.log.slice(-300);
 
-  // Rotatie snapshot-uri: prev = citirea curenta; hour = citirea de acum ~1h
+  // Rotatie snapshot-uri: prev = citirea curenta; mid = acum ~25 min; hour = acum ~1h
+  if (!st.mid || nowSec - st.mid.t >= 30 * 60) {
+    st.mid = { t: nowSec, map: board };
+  }
   if (st.prev && (!st.hour || st.prev.t - st.hour.t >= 54 * 60)) {
     st.hour = st.prev;
   }
@@ -316,6 +389,12 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/log") {
+      const st = await loadState(env);
+      return new Response(JSON.stringify(st.log || []), {
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
     if (url.pathname === "/test") {
       const ok = await sendTelegram(
         env,
