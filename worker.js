@@ -12,10 +12,10 @@
 
 const BUDGET_CAP = 4800;     // plafon siguranta sub cele 5.000 cereri/luna
 const WINDOW_H = 12;         // doar meciuri care incep in urmatoarele 12h
-const THRESH_PP = 4.0;       // scadere brusca intre citiri, o singura piata (pp)
-const HOUR_PP = 6.0;         // miscare mare intr-o ora (pp)
-const CORROB_PP = 3.0;       // de la 3 pp in sus, daca scad corelat >=2 piete ale meciului
-const MID_PP = 5.0;          // scadere in fereastra de ~25 min (steam: bani care intra treptat)
+const THRESH_PP = 6.0;       // scadere brusca intre citiri, o singura piata (pp)
+const HOUR_PP = 8.0;         // miscare mare intr-o ora (pp)
+const CORROB_PP = 4.5;       // de la 4,5 pp in sus, daca scad corelat >=2 piete ale meciului
+const MID_PP = 7.0;          // scadere in fereastra de ~25 min (steam: bani care intra treptat)
 const WATCH_PP = 2.0;        // miscare moderata (doar in status, nu pe Telegram)
 const COOLDOWN_SEC = 3600;   // aceeasi selectie, maxim o alarma pe ora
 const SPORTS = {
@@ -171,14 +171,15 @@ function detect(board, kept, st, nowSec) {
     pp >= (age > 20 ? THRESH_PP + 1 : THRESH_PP) && rel >= 3.5 ? 3
     : pp >= CORROB_PP && rel >= 3 ? 2
     : pp >= WATCH_PP && rel >= 2.5 ? 1 : 0);
+  // Ferestrele lente NU mai dau alarma: doar se inregistreaza tacut in status.
+  // Alarma vine numai din caderea brusca dintre doua citiri (~6 min),
+  // adica banii care intra dintr-o data, nu deriva lenta a cotei.
   if (st.mid && st.mid !== st.prev) {
     compare(st.mid, "~25 min", (pp, rel, age) =>
-      age < 18 ? 0
-      : pp >= MID_PP && rel >= 5 ? 3
-      : pp >= 3.5 && rel >= 4 ? 2 : 0);
+      age >= 18 && pp >= MID_PP && rel >= 5 ? 1 : 0);
   }
   if (st.hour && st.hour !== st.prev) {
-    compare(st.hour, "1 ora", (pp, rel) => (pp >= HOUR_PP && rel >= 6 ? 3 : 0));
+    compare(st.hour, "1 ora", (pp, rel) => (pp >= HOUR_PP && rel >= 6 ? 1 : 0));
   }
 
   resolveMeta(Object.keys(moves));
@@ -205,12 +206,11 @@ function detect(board, kept, st, nowSec) {
     const lam = st.lastAlarmMatch[mid];
     if (lam && nowSec - lam.t <= 7200 && top.pp < lam.pp + 3) { watches++; continue; }
     const strong = group.filter((x) => x.tier >= 2);
-    // Alarma doar la miscare mare pe o piata (>=4 pp brusc sau >=6 pp/ora)
-    // sau la confirmare corelata: >=2 piete ale meciului scad >=3 pp.
-    // O singura piata la 3 pp e de obicei ajustare de linie, nu informatie.
+    // Alarma doar la miscare mare pe o piata (>=6 pp brusc sau >=8 pp/ora)
+    // sau la confirmare corelata: >=2 piete ale meciului scad >=4,5 pp.
     if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
     // Tenis de masa: meciuri dese, cote volatile -> alarma doar la miscare uriasa
-    if (m.sport === "table_tennis" && !strong.some((x) => x.pp >= 8)) { watches++; continue; }
+    if (m.sport === "table_tennis" && !strong.some((x) => x.pp >= 10)) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
