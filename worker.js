@@ -205,7 +205,10 @@ function detect(board, kept, st, nowSec) {
     // sunt aceeasi poveste, nu alarme noi. Re-alarma doar la miscare mult mai mare.
     const lam = st.lastAlarmMatch[mid];
     if (lam && nowSec - lam.t <= 7200 && top.pp < lam.pp + 3) { watches++; continue; }
-    const strong = group.filter((x) => x.tier >= 2);
+    // Scaderi peste 15 pp sunt aproape mereu corectii de pret neactualizat
+    // (cota veche fantoma, ex. tenis de masa 3,00 -> 1,44), nu bani reali.
+    const strong = group.filter((x) => x.tier >= 2 && x.pp <= 15);
+    if (!strong.length) { watches++; continue; }
     // Semnale contradictorii (peste+sub sau ambele echipe scad): fara alarma.
     const story = storyOf(strong.map((x) => ({ q: meta[x.key].q, pp: x.pp })), m);
     if (story.startsWith("⚠️")) { watches++; continue; }
@@ -214,11 +217,21 @@ function detect(board, kept, st, nowSec) {
     if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
     // Tenis de masa: meciuri dese, cote volatile -> alarma doar la miscare uriasa
     if (m.sport === "table_tennis" && !strong.some((x) => x.pp >= 10)) { watches++; continue; }
+    // Formula de calitate: nu orice cadere, ci combinatia cu sanse mari de reusita
+    const minsToKo = meta[top.key].ko ? Math.round((meta[top.key].ko - nowSec) / 60) : null;
+    let score = Math.min(top.pp, 10) / 2;                       // marimea caderii: max 5
+    if (strong.length >= 2) score += 2;                          // confirmare corelata
+    if (top.newO >= 1.25 && top.newO <= 1.90) score += 2;        // favorit dupa miscare
+    if (minsToKo !== null && minsToKo <= 45) score += 2;         // miscare tarzie, informata
+    else if (minsToKo !== null && minsToKo <= 180) score += 1;   // start apropiat
+    if (/amateur|second division|division 2|liga pro|setka|tt cup|elite series/i.test(m.league || "")) score -= 3; // liga obscura
+    score = Math.round(score * 10) / 10;
+    if (score < 5.5) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
       ko: meta[top.key].ko,
-      minsToKo: meta[top.key].ko ? Math.round((meta[top.key].ko - nowSec) / 60) : null,
+      minsToKo, score,
       story,
       sels: strong.slice(0, 4).map((x) => ({
         name: selName(meta[x.key].q, m),
@@ -262,6 +275,7 @@ function alarmText(a) {
     );
   }
   if (a.story) lines.push("", "🧭 Povestea: " + a.story);
+  if (a.score) lines.push("⭐ Scor semnal: " + a.score + "/10");
   if (a.minsToKo !== null && a.minsToKo <= 45) {
     lines.push("⏰ Incepe in " + a.minsToKo + " min — miscare tarzie, de obicei cea mai informata (echipe de start / informatie de ultima ora). Daca Superbet mai are cota veche, acum sau deloc.");
   }
@@ -272,8 +286,8 @@ function alarmText(a) {
     ". Daca a scazut si acolo spre " + best.newO.toFixed(2) + ", valoarea a disparut.",
     "Superbet: https://superbet.ro/cautare?query=" +
       encodeURIComponent(a.home + " " + a.away),
-    "SofaScore: https://www.sofascore.com/search?q=" +
-      encodeURIComponent(a.home + " " + a.away)
+    "SofaScore: https://www.google.com/search?q=" +
+      encodeURIComponent("site:sofascore.com " + a.home + " " + a.away)
   );
   return lines.join("\n");
 }
@@ -356,7 +370,7 @@ async function runOnce(env, nowMs) {
   for (const a of alarms) {
     st.log.push({
       t: nowSec, sent: true, sport: a.sport, home: a.home, away: a.away, league: a.league,
-      ko: a.ko, minsToKo: a.minsToKo, story: a.story,
+      ko: a.ko, minsToKo: a.minsToKo, story: a.story, score: a.score,
       sels: a.sels.map((x) => ({ name: x.name, oldO: x.oldO, newO: x.newO,
         pp: Math.round(x.pp * 10) / 10, fereastra: x.label })),
     });
