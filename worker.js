@@ -16,8 +16,16 @@ const THRESH_PP = 3.0;       // scadere brusca intre citiri (puncte procentuale)
 const HOUR_PP = 5.0;         // miscare mare intr-o ora
 const WATCH_PP = 2.0;        // miscare moderata (doar in status, nu pe Telegram)
 const COOLDOWN_SEC = 3600;   // aceeasi selectie, maxim o alarma pe ora
-const SPORTS = { soccer: "⚽", tennis: "🎾", darts: "🎯", handball: "🤾", mma: "🥊" };
+const SPORTS = {
+  soccer: "⚽", tennis: "🎾", darts: "🎯", handball: "🤾", mma: "🥊",
+  ice_hockey: "🏒", basketball: "🏀", american_football: "🏈",
+  baseball: "⚾", rugby_union: "🏉", rugby_league: "🏉", cricket: "🏏",
+  australian_rules: "🏉", table_tennis: "🏓", volleyball: "🏐",
+  badminton: "🏸", boxing: "🥊", snooker: "🎱", futsal: "⚽",
+  bandy: "🏒", floorball: "🏑", field_hockey: "🏑", gaelic_sports: "🏐",
+}; // fara esports si meciuri virtuale
 const VIRTUAL = /esoccer|e-soccer|efootball|ebasketball|virtual|gt leagues/i;
+const YOUTH = /\bU1[4-9]\b|\bU2[0-3]\b|under[- ]?(1[4-9]|2[0-3])\b|youth/i; // echipe U19, U21 etc.
 
 function ppDrop(oldO, newO) {
   return (1 / newO - 1 / oldO) * 100;
@@ -37,7 +45,7 @@ function fmtKickoff(koSec) {
 }
 
 function selName(q, m) {
-  const parts = [q.group_name || "Piata"];
+  const parts = [(q.group_name || "Piata").replace(/\s*Over\/Under\s*/g, " ").trim() || "Piata"];
   const side = q.side || "";
   const isOver = side === "Over" || side === "O";
   const isUnder = side === "Under" || side === "U";
@@ -71,8 +79,9 @@ function buildBoard(data, nowSec) {
   let matches = 0;
   for (const m of data.matches || []) {
     if (m.in_play) continue;
-    if (m.sport && !SPORTS[m.sport]) continue;   // doar fotbal, tenis, darts, handbal, MMA/UFC
+    if (m.sport && !SPORTS[m.sport]) continue;   // toate sporturile reale din API
     if (VIRTUAL.test(m.league || "")) continue;  // fara meciuri virtuale
+    if (YOUTH.test((m.league || "") + " " + m.home + " " + m.away)) continue; // fara tineret
     let ko = null;
     if (m.kickoff_utc) {
       const t = Date.parse(m.kickoff_utc);
