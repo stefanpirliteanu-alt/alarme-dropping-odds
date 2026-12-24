@@ -226,7 +226,13 @@ function detect(board, kept, st, nowSec) {
     else if (minsToKo !== null && minsToKo <= 180) score += 1;   // start apropiat
     if (/amateur|second division|division 2|liga pro|setka|tt cup|elite series/i.test(m.league || "")) score -= 3; // liga obscura
     score = Math.round(score * 10) / 10;
-    if (score < 5.5) { watches++; continue; }
+    // Prag pe timpul pana la start, din decontarea zilei de 2026-12-23:
+    // tarziile (sub 45 min) aproape pe zero la cota noua, cele peste 3h
+    // au pierdut greu (-19,3 u), deci cer scor mult mai mare.
+    const need = minsToKo === null ? 6.5
+      : minsToKo <= 45 ? 5.5
+      : minsToKo <= 180 ? 6.5 : 8.0;
+    if (score < need) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
