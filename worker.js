@@ -222,7 +222,7 @@ function detect(board, kept, st, nowSec) {
     let score = Math.min(top.pp, 10) / 2;                       // marimea caderii: max 5
     if (strong.length >= 2) score += 2;                          // confirmare corelata
     if (top.newO >= 1.25 && top.newO <= 1.90) score += 2;        // favorit dupa miscare
-    if (minsToKo !== null && minsToKo <= 45) score += 2;         // miscare tarzie, informata
+    if (minsToKo !== null && minsToKo <= 45) score += 3;         // miscare tarzie: diferenta, confirmat pe viu
     else if (minsToKo !== null && minsToKo <= 180) score += 1;   // start apropiat
     if (/amateur|second division|division 2|liga pro|setka|tt cup|elite series/i.test(m.league || "")) score -= 3; // liga obscura
     score = Math.round(score * 10) / 10;
