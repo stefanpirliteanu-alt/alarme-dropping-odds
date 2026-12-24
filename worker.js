@@ -152,7 +152,45 @@ function dirOf(sels, m) {
   return ranked.length ? ranked[0] : "";
 }
 
-function detect(board, kept, st, nowSec) {
+// Confirmare Pinnacle (PinnFeed, plan gratuit): casa sharp misca prima.
+// Daca si Pinnacle a cazut in acelasi sens, semnalul e informatie;
+// daca doar bet365 a cazut, probabil e corectie locala.
+function normName(x) {
+  return (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2);
+}
+function pinnConfirm(drops, m, dir) {
+  if (!drops) return null;
+  const ht = normName(m.home), at = normName(m.away);
+  for (const d of drops) {
+    const dh = normName(d.home), da = normName(d.away);
+    const sameMatch = ht.some((w) => dh.includes(w)) && at.some((w) => da.includes(w));
+    if (!sameMatch) continue;
+    const out = (d.outcome || "").toLowerCase();
+    const outTokens = normName(d.outcome);
+    if (dir === "home" && ht.some((w) => outTokens.includes(w))) return d;
+    if (dir === "away" && at.some((w) => outTokens.includes(w))) return d;
+    if (dir === "up" && /over/.test(out)) return d;
+    if (dir === "down" && /under/.test(out)) return d;
+    if (!dir) return d;
+  }
+  return false;
+}
+
+async function fetchPinnDrops(env) {
+  if (!env.PINNFEED_KEY) return null;
+  try {
+    const r = await fetch(
+      "https://pinnfeed.io/v1/drops?sport=soccer,basketball&minutes=15&min_pct=3&limit=100",
+      { headers: { "x-api-key": env.PINNFEED_KEY, Accept: "application/json" } }
+    );
+    if (!r.ok) return null;
+    const data = await r.json();
+    return Array.isArray(data.drops) ? data.drops.filter((d) => !d.live) : null;
+  } catch (e) { return null; }
+}
+
+function detect(board, kept, st, nowSec, pinnDrops) {
   st.lastAlarmMatch = st.lastAlarmMatch || {};
   const meta = {};
   function resolveMeta(keys) {
@@ -255,6 +293,13 @@ function detect(board, kept, st, nowSec) {
     if (minsToKo !== null && minsToKo <= 45) score += 3;         // miscare tarzie: diferenta, confirmat pe viu
     else if (minsToKo !== null && minsToKo <= 180) score += 1;   // start apropiat
     if (/amateur|second division|division 2|liga pro|setka|tt cup|elite series/i.test(m.league || "")) score -= 3; // liga obscura
+    // Confirmare Pinnacle doar la fotbal/baschet (sporturile gratuite)
+    let pinn = null;
+    if (pinnDrops && (m.sport === "soccer" || m.sport === "basketball")) {
+      const conf = pinnConfirm(pinnDrops, m, dir);
+      if (conf) { score += 2; pinn = { from: conf.from, to: conf.to, dropPct: conf.dropPct }; }
+      else { score -= 1; pinn = false; }
+    }
     score = Math.round(score * 10) / 10;
     // Prag pe timpul pana la start, din decontarea zilei de 2026-12-23:
     // tarziile (sub 45 min) aproape pe zero la cota noua, cele peste 3h
@@ -271,7 +316,7 @@ function detect(board, kept, st, nowSec) {
       home: m.home, away: m.away, league: m.league || "",
       ko: meta[top.key].ko,
       minsToKo, score,
-      story, prevAlarm,
+      story, prevAlarm, pinn,
       sels: strong.slice(0, 4).map((x) => ({
         name: selName(meta[x.key].q, m),
         oldO: x.oldO, newO: x.newO, pp: x.pp, ageMin: x.ageMin, label: x.label,
@@ -329,6 +374,12 @@ function alarmText(a) {
       " (−" + p.pp.toFixed(1) + " pp" + (p.score ? ", scor " + p.score + "/10" : "") + ")." +
       (p.reversed ? " Directia s-a intors — linie instabila, prudenta mare." : "")
     );
+  }
+  if (a.pinn) {
+    lines.push("✅ Confirmat Pinnacle: " + a.pinn.from + " → " + a.pinn.to +
+      " (−" + Math.round(a.pinn.dropPct) + "%), casa sharp a cazut in acelasi sens.");
+  } else if (a.pinn === false) {
+    lines.push("⚠️ Pinnacle nu a miscat in sensul asta — posibila corectie locala bet365, prudenta.");
   }
   if (a.minsToKo !== null && a.minsToKo <= 45) {
     lines.push("⏰ Incepe in " + a.minsToKo + " min — miscare tarzie, de obicei cea mai informata (echipe de start / informatie de ultima ora). Daca Superbet mai are cota veche, acum sau deloc.");
@@ -413,7 +464,8 @@ async function runOnce(env, nowMs) {
 
   const { board, kept, matches } = buildBoard(data, nowSec);
   const hadPrev = !!st.prev;
-  const { alarms, watches } = detect(board, kept, st, nowSec);
+  const pinnDrops = await fetchPinnDrops(env);
+  const { alarms, watches } = detect(board, kept, st, nowSec, pinnDrops);
 
   // Toate alarmele mari se trimit, fara limita per citire (decizia utilizatorului).
   const ranked = [...alarms].sort((a, b) => b.sels[0].pp - a.sels[0].pp);
@@ -425,7 +477,7 @@ async function runOnce(env, nowMs) {
   for (const a of alarms) {
     st.log.push({
       t: nowSec, sent: true, sport: a.sport, home: a.home, away: a.away, league: a.league,
-      ko: a.ko, minsToKo: a.minsToKo, story: a.story, score: a.score,
+      ko: a.ko, minsToKo: a.minsToKo, story: a.story, score: a.score, pinn: a.pinn,
       sels: a.sels.map((x) => ({ name: x.name, oldO: x.oldO, newO: x.newO,
         pp: Math.round(x.pp * 10) / 10, fereastra: x.label })),
     });
