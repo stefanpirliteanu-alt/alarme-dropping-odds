@@ -259,9 +259,12 @@ function detect(board, kept, st, nowSec) {
     // Prag pe timpul pana la start, din decontarea zilei de 2026-12-23:
     // tarziile (sub 45 min) aproape pe zero la cota noua, cele peste 3h
     // au pierdut greu (-19,3 u), deci cer scor mult mai mare.
-    const need = minsToKo === null ? 6.5
+    // Ziua de 2026-12-24 a confirmat tiparul: tarziile aproape pe zero
+    // la cota noua (-0,33 u), categoria 45 min-3h a pierdut (-4,48 u).
+    // Pragul categoriei de mijloc urca la 7,5; tarziile raman usor de trecut.
+    const need = minsToKo === null ? 7.5
       : minsToKo <= 45 ? 5.5
-      : minsToKo <= 180 ? 6.5 : 8.0;
+      : minsToKo <= 180 ? 7.5 : 8.5;
     if (score < need) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
