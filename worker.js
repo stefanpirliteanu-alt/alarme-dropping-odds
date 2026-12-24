@@ -337,7 +337,8 @@ function alarmText(a) {
   lines.push(
     "",
     "Merita doar daca Superbet mai are aproape de " + best.oldO.toFixed(2) +
-    ". Daca a scazut si acolo spre " + best.newO.toFixed(2) + ", valoarea a disparut.",
+    ". Pret minim util: ~" + (best.newO * 1.03).toFixed(2) +
+    " (cota noua +3%). Sub el, valoarea a disparut.",
     "Superbet: https://superbet.ro/cautare?query=" +
       encodeURIComponent(a.home + " " + a.away),
     "SofaScore: https://www.google.com/search?q=" +
