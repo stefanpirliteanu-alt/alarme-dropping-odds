@@ -137,6 +137,21 @@ function storyOf(sels, m) {
   return ranked.filter((k) => b[k] >= top * 0.4).slice(0, 2).map((k) => phrases[k]).join(" + ");
 }
 
+// Directia dominanta a miscarii, pentru a prinde rasturnarile:
+// daca intai scad gazdele, apoi oaspetii, nu e informatie, e linie instabila.
+function dirOf(sels, m) {
+  const b = { home: 0, away: 0, up: 0, down: 0 };
+  for (const x of sels) {
+    const q = x.q, label = q.label || "", side = q.side || "", w = Math.min(x.pp, 8);
+    if (side === "Over" || /^Over\b/.test(label)) b.up += w;
+    else if (side === "Under" || /^Under\b/.test(label)) b.down += w;
+    else if (label === m.home || side === m.home) b.home += w;
+    else if (label === m.away || side === m.away) b.away += w;
+  }
+  const ranked = Object.keys(b).filter((k) => b[k] > 0).sort((x, y) => b[y] - b[x]);
+  return ranked.length ? ranked[0] : "";
+}
+
 function detect(board, kept, st, nowSec) {
   st.lastAlarmMatch = st.lastAlarmMatch || {};
   const meta = {};
@@ -212,6 +227,21 @@ function detect(board, kept, st, nowSec) {
     // Semnale contradictorii (peste+sub sau ambele echipe scad): fara alarma.
     const story = storyOf(strong.map((x) => ({ q: meta[x.key].q, pp: x.pp })), m);
     if (story.startsWith("⚠️")) { watches++; continue; }
+    // Rasturnare: alarma anterioara pe acelasi meci, in ultimele 2 ore,
+    // era in directia opusa (gazde vs oaspeti, peste vs sub). A doua
+    // miscare nu e informatie noua, e linie instabila: fara alarma.
+    const dir = dirOf(strong.map((x) => ({ q: meta[x.key].q, pp: x.pp })), m);
+    const opposite = { home: "away", away: "home", up: "down", down: "up" };
+    // Daca a mai fost o alarma pe meciul asta in ultimele 2 ore, noua
+    // alarma o mentioneaza explicit: cand a fost, in ce sens, ce selectie.
+    let prevAlarm = null;
+    if (lam && lam.name && nowSec - lam.t <= 7200) {
+      prevAlarm = {
+        t: lam.t, name: lam.name, oldO: lam.oldO, newO: lam.newO,
+        pp: lam.pp, score: lam.score,
+        reversed: !!(lam.dir && dir && opposite[lam.dir] === dir),
+      };
+    }
     // Alarma doar la miscare mare pe o piata (>=6 pp brusc sau >=8 pp/ora)
     // sau la confirmare corelata: >=2 piete ale meciului scad >=4,5 pp.
     if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
@@ -238,13 +268,16 @@ function detect(board, kept, st, nowSec) {
       home: m.home, away: m.away, league: m.league || "",
       ko: meta[top.key].ko,
       minsToKo, score,
-      story,
+      story, prevAlarm,
       sels: strong.slice(0, 4).map((x) => ({
         name: selName(meta[x.key].q, m),
         oldO: x.oldO, newO: x.newO, pp: x.pp, ageMin: x.ageMin, label: x.label,
       })),
     });
-    st.lastAlarmMatch[mid] = { t: nowSec, pp: top.pp };
+    st.lastAlarmMatch[mid] = {
+      t: nowSec, pp: top.pp, dir, score,
+      name: selName(meta[top.key].q, m), oldO: top.oldO, newO: top.newO,
+    };
     for (const x of group) {
       if (x.tier >= 2) st.lastAlarm[x.key] = { t: nowSec, pp: x.pp };
     }
@@ -282,6 +315,18 @@ function alarmText(a) {
   }
   if (a.story) lines.push("", "🧭 Povestea: " + a.story);
   if (a.score) lines.push("⭐ Scor semnal: " + a.score + "/10");
+  if (a.prevAlarm) {
+    const p = a.prevAlarm;
+    const hhmm = new Date(p.t * 1000).toLocaleTimeString("ro-RO", {
+      timeZone: "Europe/Bucharest", hour: "2-digit", minute: "2-digit", hour12: false,
+    });
+    lines.push(
+      (p.reversed ? "↩️ RASTURNARE: " : "↩️ A mai fost o alarma pe meciul asta, in acelasi sens, ") +
+      "la " + hhmm + ": " + p.name + " " + p.oldO.toFixed(2) + " → " + p.newO.toFixed(2) +
+      " (−" + p.pp.toFixed(1) + " pp" + (p.score ? ", scor " + p.score + "/10" : "") + ")." +
+      (p.reversed ? " Directia s-a intors — linie instabila, prudenta mare." : "")
+    );
+  }
   if (a.minsToKo !== null && a.minsToKo <= 45) {
     lines.push("⏰ Incepe in " + a.minsToKo + " min — miscare tarzie, de obicei cea mai informata (echipe de start / informatie de ultima ora). Daca Superbet mai are cota veche, acum sau deloc.");
   }
