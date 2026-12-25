@@ -283,8 +283,12 @@ function detect(board, kept, st, nowSec, pinnDrops) {
     // Alarma doar la miscare mare pe o piata (>=6 pp brusc sau >=8 pp/ora)
     // sau la confirmare corelata: >=2 piete ale meciului scad >=4,5 pp.
     if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
-    // Tenis de masa: meciuri dese, cote volatile -> alarma doar la miscare uriasa
-    if (m.sport === "table_tennis" && !strong.some((x) => x.pp >= 10)) { watches++; continue; }
+    // Decizia utilizatorului 2026-12-25, pe raportul pe tenis de masa:
+    // DOAR tenis de masa, DOAR alarme tarzii (sub 45 min pana la start).
+    // Categoria sub 45 min: +3,74 u la cota noua pe 74 de alarme;
+    // restul sporturilor si alarmele devreme au pierdut.
+    if (m.sport !== "table_tennis") { watches++; continue; }
+    if (!strong.some((x) => x.pp >= 10)) { watches++; continue; }
     // Formula de calitate: nu orice cadere, ci combinatia cu sanse mari de reusita
     const minsToKo = meta[top.key].ko ? Math.round((meta[top.key].ko - nowSec) / 60) : null;
     let score = Math.min(top.pp, 10) / 2;                       // marimea caderii: max 5
@@ -307,9 +311,8 @@ function detect(board, kept, st, nowSec, pinnDrops) {
     // Ziua de 2026-12-24 a confirmat tiparul: tarziile aproape pe zero
     // la cota noua (-0,33 u), categoria 45 min-3h a pierdut (-4,48 u).
     // Pragul categoriei de mijloc urca la 7,5; tarziile raman usor de trecut.
-    const need = minsToKo === null ? 7.5
-      : minsToKo <= 45 ? 5.5
-      : minsToKo <= 180 ? 7.5 : 8.5;
+    if (minsToKo === null || minsToKo > 45) { watches++; continue; }
+    const need = 5.5;
     if (score < need) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
