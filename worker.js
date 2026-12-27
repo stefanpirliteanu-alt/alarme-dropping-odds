@@ -24,11 +24,11 @@ const SPORTS = {
   baseball: "⚾", rugby_union: "🏉", rugby_league: "🏉", cricket: "🏏",
   australian_rules: "🏉", table_tennis: "🏓", volleyball: "🏐",
   badminton: "🏸", boxing: "🥊", snooker: "🎱", futsal: "⚽",
-  bandy: "🏒", floorball: "🏑", field_hockey: "🏑", gaelic_sports: "🏐",
+  bandy: "🏒", esports: "🎮", floorball: "🏑", field_hockey: "🏑", gaelic_sports: "🏐",
 }; // fara esports si meciuri virtuale
 // Logica proiectului vechi "Scanner cote" (adus de utilizator 2026-12-27):
 // doar piete lichide, doar linia principala, salt relativ >=15%.
-const LIQ = /^(full time result|match result|1x2|result|draw no bet|double chance|both teams to score|(match |total )?goals over\/under|match goals|total goals|asian handicap|handicap|goal line|money ?line|match winner|winner|to win|2.?way( result)?|spread|point spread|total|totals|over\/under|run line|puck line|(1st half|first half|half ?time) (result|full time result|match result|handicap|asian handicap|goals over\/under|goal line|total goals|goals)|((1st half |first half )?(total |asian )?corners?( over\/under| handicap| asian handicap)?|corner (handicap|match bet)))$/i;
+const LIQ = /^(full time result|match result|1x2|result|draw no bet|double chance|both teams to score|(match |total )?goals over\/under|match goals|total goals|asian handicap|handicap|goal line|money ?line|match winner|winner|to win|to win match|match handicap( \(games\))?|set handicap|game handicap|total points|total games|total sets|points over\/under|games over\/under|sets over\/under|match lines?|game lines?|team total( goals| points)?|game|game 3-way|game total|match total|alternative (total|handicap)|map winner|total maps|map handicap|match handicap maps|2.?way( result)?|spread|point spread|total|totals|over\/under|run line|puck line|(1st half|first half|half ?time) (result|full time result|match result|handicap|asian handicap|goals over\/under|goal line|total goals|goals)|((1st half |first half )?(total |asian )?corners?( over\/under| handicap| asian handicap)?|corner (handicap|match bet)))$/i;
 const VIRTUAL = /esoccer|e-soccer|efootball|ebasketball|virtual|gt leagues/i;
 const YOUTH = /\bU1[4-9]\b|\bU2[0-3]\b|under[- ]?(1[4-9]|2[0-3])\b|youth/i; // echipe U19, U21 etc.
 
