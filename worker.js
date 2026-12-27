@@ -11,7 +11,7 @@
 // Binding KV necesar: numele exact STATE
 
 const BUDGET_CAP = 4800;     // plafon siguranta sub cele 5.000 cereri/luna
-const WINDOW_H = 12;         // doar meciuri care incep in urmatoarele 12h
+const WINDOW_H = 24;         // doar meciuri care incep in urmatoarele 12h
 const THRESH_PP = 6.0;       // scadere brusca intre citiri, o singura piata (pp)
 const HOUR_PP = 8.0;         // miscare mare intr-o ora (pp)
 const CORROB_PP = 4.5;       // de la 4,5 pp in sus, daca scad corelat >=2 piete ale meciului
@@ -22,7 +22,7 @@ const SPORTS = {
   soccer: "⚽", tennis: "🎾", darts: "🎯", handball: "🤾", mma: "🥊",
   ice_hockey: "🏒", basketball: "🏀", american_football: "🏈",
   baseball: "⚾", rugby_union: "🏉", rugby_league: "🏉", cricket: "🏏",
-  australian_rules: "🏉", table_tennis: "🏓", volleyball: "🏐",
+  australian_rules: "🏉", volleyball: "🏐",
   badminton: "🏸", boxing: "🥊", snooker: "🎱", futsal: "⚽",
   bandy: "🏒", esports: "🎮", floorball: "🏑", field_hockey: "🏑", gaelic_sports: "🏐",
 }; // fara esports si meciuri virtuale
@@ -245,8 +245,16 @@ function detect(board, kept, st, nowSec, pinnDrops) {
       }
     }
   }
-  compare(st.prev, "brusc", (pp, rel) =>
-    rel >= 15 ? 3 : rel >= 10 ? 2 : rel >= 6 ? 1 : 0);
+  const jumpTier = (pp, rel) =>
+    (pp >= 8 && rel >= 10) || (rel >= 20 && pp >= 6) ? 3
+    : pp >= 5 && rel >= 8 ? 2 : rel >= 6 ? 1 : 0;
+  compare(st.prev, "brusc", jumpTier);
+  // Ca in Scanner: miscarea totala de la deschidere (prima cota vazuta)
+  // pana acum, nu doar intre doua citiri. Asa apar meciurile de fotbal
+  // care s-au miscat treptat in ultimele ore.
+  if (st.open) {
+    compare({ t: nowSec, map: st.open }, "deschidere", jumpTier);
+  }
   // Ferestrele lente NU mai dau alarma: doar se inregistreaza tacut in status.
   // Alarma vine numai din caderea brusca dintre doua citiri (~6 min),
   // adica banii care intra dintr-o data, nu deriva lenta a cotei.
@@ -281,6 +289,7 @@ function detect(board, kept, st, nowSec, pinnDrops) {
     // sunt aceeasi poveste, nu alarme noi. Re-alarma doar la miscare mult mai mare.
     const lam = st.lastAlarmMatch[mid];
     if (lam && nowSec - lam.t <= 7200 && top.pp < lam.pp + 3) { watches++; continue; }
+    if (lam && top.label === "deschidere" && nowSec - lam.t <= 12 * 3600) { watches++; continue; }
     // Scaderi peste 15 pp sunt aproape mereu corectii de pret neactualizat
     // (cota veche fantoma, ex. tenis de masa 3,00 -> 1,44), nu bani reali.
     const strong = group.filter((x) => x.tier >= 2 && x.pp <= 15);
@@ -310,7 +319,7 @@ function detect(board, kept, st, nowSec, pinnDrops) {
     // salt relativ >=15% pe piata lichida, linia principala.
     const minsToKo = meta[top.key].ko ? Math.round((meta[top.key].ko - nowSec) / 60) : null;
     if (minsToKo === null) { watches++; continue; }
-    if (!strong.some((x) => x.rel >= 15)) { watches++; continue; }
+    if (!strong.some((x) => x.tier >= 3)) { watches++; continue; }
     // Scor /100 ca in proiectul vechi, cu bugul de viteza reparat:
     let score = Math.min(60, top.pp * 5);
     const marketsHit = new Set(strong.map((x) => meta[x.key].q.group_name));
@@ -324,7 +333,7 @@ function detect(board, kept, st, nowSec, pinnDrops) {
       else { score -= 5; pinn = false; }
     }
     score = Math.max(0, Math.min(100, Math.round(score)));
-    if (score < 55) { watches++; continue; }
+    if (score < 50) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
@@ -478,6 +487,9 @@ async function runOnce(env, nowMs) {
 
   const { board, kept, matches } = buildBoard(data, nowSec);
   const hadPrev = !!st.prev;
+  st.open = st.open || {};
+  for (const k in board) if (!st.open[k]) st.open[k] = board[k];
+  for (const k in st.open) if (!board[k]) delete st.open[k];
   const pinnDrops = await fetchPinnDrops(env);
   const { alarms, watches } = detect(board, kept, st, nowSec, pinnDrops);
 
