@@ -26,6 +26,9 @@ const SPORTS = {
   badminton: "🏸", boxing: "🥊", snooker: "🎱", futsal: "⚽",
   bandy: "🏒", floorball: "🏑", field_hockey: "🏑", gaelic_sports: "🏐",
 }; // fara esports si meciuri virtuale
+// Logica proiectului vechi "Scanner cote" (adus de utilizator 2026-12-27):
+// doar piete lichide, doar linia principala, salt relativ >=15%.
+const LIQ = /^(full time result|match result|1x2|result|draw no bet|double chance|both teams to score|(match |total )?goals over\/under|match goals|total goals|asian handicap|handicap|goal line|money ?line|match winner|winner|to win|2.?way( result)?|spread|point spread|total|totals|over\/under|run line|puck line|(1st half|first half|half ?time) (result|full time result|match result|handicap|asian handicap|goals over\/under|goal line|total goals|goals)|((1st half |first half )?(total |asian )?corners?( over\/under| handicap| asian handicap)?|corner (handicap|match bet)))$/i;
 const VIRTUAL = /esoccer|e-soccer|efootball|ebasketball|virtual|gt leagues/i;
 const YOUTH = /\bU1[4-9]\b|\bU2[0-3]\b|under[- ]?(1[4-9]|2[0-3])\b|youth/i; // echipe U19, U21 etc.
 
@@ -90,10 +93,32 @@ function buildBoard(data, nowSec) {
       if (!Number.isNaN(t)) ko = t / 1000;
     }
     if (ko !== null && (ko < nowSec + 12 * 60 || ko > nowSec + WINDOW_H * 3600)) continue; // sub 12 min nu mai apuci sa reactionezi
+    // Linia principala per piata: linia cu cotele cele mai apropiate de 1,90
+    const mainLine = {};
+    const byGroup = {};
+    for (const q of m.quotes || []) {
+      const g = (q.group_name || "").trim();
+      if (!LIQ.test(g)) continue;
+      const ln = q.line ?? q.handicap;
+      if (ln === undefined || ln === null || ln === "") continue;
+      const k = g + "|" + Math.abs(parseFloat(ln));
+      (byGroup[k] = byGroup[k] || []).push(q.odds_dec || 9);
+    }
+    const bestScore = {};
+    for (const k in byGroup) {
+      const g = k.split("|")[0], ln = k.split("|")[1];
+      const sc = byGroup[k].reduce((u, o) => u + Math.abs(o - 1.9), 0) / byGroup[k].length;
+      if (bestScore[g] === undefined || sc < bestScore[g]) { bestScore[g] = sc; mainLine[g] = ln; }
+    }
     let counted = false;
     for (const q of m.quotes || []) {
       const o = q.odds_dec;
       if (q.suspended || !o || o < 1.15 || o > 6) continue;
+      const gname = (q.group_name || "").trim();
+      if (!LIQ.test(gname)) continue;
+      const ln2 = q.line ?? q.handicap;
+      if (ln2 !== undefined && ln2 !== null && ln2 !== "" && mainLine[gname] !== undefined &&
+          String(Math.abs(parseFloat(ln2))) !== mainLine[gname]) continue;
       const gs = m.group_status && m.group_status[String(q.group_id)];
       if (gs && gs.stale) continue;
       const key = m.id + "|" + q.group_id + "|" + (q.market_id || "") + "|" + q.sel_id;
@@ -220,10 +245,8 @@ function detect(board, kept, st, nowSec, pinnDrops) {
       }
     }
   }
-  compare(st.prev, "brusc", (pp, rel, age) =>
-    pp >= (age > 20 ? THRESH_PP + 1 : THRESH_PP) && rel >= 3.5 ? 3
-    : pp >= CORROB_PP && rel >= 3 ? 2
-    : pp >= WATCH_PP && rel >= 2.5 ? 1 : 0);
+  compare(st.prev, "brusc", (pp, rel) =>
+    rel >= 15 ? 3 : rel >= 10 ? 2 : rel >= 6 ? 1 : 0);
   // Ferestrele lente NU mai dau alarma: doar se inregistreaza tacut in status.
   // Alarma vine numai din caderea brusca dintre doua citiri (~6 min),
   // adica banii care intra dintr-o data, nu deriva lenta a cotei.
@@ -283,37 +306,25 @@ function detect(board, kept, st, nowSec, pinnDrops) {
     // Alarma doar la miscare mare pe o piata (>=6 pp brusc sau >=8 pp/ora)
     // sau la confirmare corelata: >=2 piete ale meciului scad >=4,5 pp.
     if (!group.some((x) => x.tier >= 3) && strong.length < 2) { watches++; continue; }
-    // Decizia utilizatorului 2026-12-25, pe raportul pe tenis de masa:
-    // DOAR tenis de masa, DOAR alarme tarzii (sub 45 min pana la start).
-    // Categoria sub 45 min: +3,74 u la cota noua pe 74 de alarme;
-    // restul sporturilor si alarmele devreme au pierdut.
-    if (m.sport !== "table_tennis") { watches++; continue; }
-    if (!strong.some((x) => x.pp >= 10)) { watches++; continue; }
-    // Formula de calitate: nu orice cadere, ci combinatia cu sanse mari de reusita
+    // Logica Scanner cote: toate sporturile reale, start in 12 min - 12h,
+    // salt relativ >=15% pe piata lichida, linia principala.
     const minsToKo = meta[top.key].ko ? Math.round((meta[top.key].ko - nowSec) / 60) : null;
-    let score = Math.min(top.pp, 10) / 2;                       // marimea caderii: max 5
-    if (strong.length >= 2) score += 2;                          // confirmare corelata
-    if (top.newO >= 1.25 && top.newO <= 1.90) score += 2;        // favorit dupa miscare
-    if (minsToKo !== null && minsToKo <= 45) score += 3;         // miscare tarzie: diferenta, confirmat pe viu
-    else if (minsToKo !== null && minsToKo <= 180) score += 1;   // start apropiat
-    if (/amateur|second division|division 2|liga pro|setka|tt cup|elite series/i.test(m.league || "")) score -= 3; // liga obscura
-    // Confirmare Pinnacle doar la fotbal/baschet (sporturile gratuite)
+    if (minsToKo === null) { watches++; continue; }
+    if (!strong.some((x) => x.rel >= 15)) { watches++; continue; }
+    // Scor /100 ca in proiectul vechi, cu bugul de viteza reparat:
+    let score = Math.min(60, top.pp * 5);
+    const marketsHit = new Set(strong.map((x) => meta[x.key].q.group_name));
+    if (marketsHit.size > 1) score += 10;
+    if (minsToKo <= 180) score += 10;
+    if (/\b(u1\d|u2\d|reserve|youth|friendl|women|amateur|junior)/i.test(m.league || "")) score -= 15;
     let pinn = null;
     if (pinnDrops && (m.sport === "soccer" || m.sport === "basketball")) {
       const conf = pinnConfirm(pinnDrops, m, dir);
-      if (conf) { score += 2; pinn = { from: conf.from, to: conf.to, dropPct: conf.dropPct }; }
-      else { score -= 1; pinn = false; }
+      if (conf) { score += 10; pinn = { from: conf.from, to: conf.to, dropPct: conf.dropPct }; }
+      else { score -= 5; pinn = false; }
     }
-    score = Math.round(score * 10) / 10;
-    // Prag pe timpul pana la start, din decontarea zilei de 2026-12-23:
-    // tarziile (sub 45 min) aproape pe zero la cota noua, cele peste 3h
-    // au pierdut greu (-19,3 u), deci cer scor mult mai mare.
-    // Ziua de 2026-12-24 a confirmat tiparul: tarziile aproape pe zero
-    // la cota noua (-0,33 u), categoria 45 min-3h a pierdut (-4,48 u).
-    // Pragul categoriei de mijloc urca la 7,5; tarziile raman usor de trecut.
-    if (minsToKo === null || minsToKo > 45) { watches++; continue; }
-    const need = 5.5;
-    if (score < need) { watches++; continue; }
+    score = Math.max(0, Math.min(100, Math.round(score)));
+    if (score < 55) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
@@ -322,7 +333,7 @@ function detect(board, kept, st, nowSec, pinnDrops) {
       story, prevAlarm, pinn,
       sels: strong.slice(0, 4).map((x) => ({
         name: selName(meta[x.key].q, m),
-        oldO: x.oldO, newO: x.newO, pp: x.pp, ageMin: x.ageMin, label: x.label,
+        oldO: x.oldO, newO: x.newO, pp: x.pp, rel: x.rel, ageMin: x.ageMin, label: x.label,
       })),
     });
     st.lastAlarmMatch[mid] = {
@@ -361,11 +372,11 @@ function alarmText(a) {
   for (const s of a.sels) {
     lines.push(
       "📉 " + s.name + ": " + s.oldO.toFixed(2) + " → " + s.newO.toFixed(2) +
-      "  (−" + s.pp.toFixed(1) + " pp, " + s.label + ", acum " + Math.round(s.ageMin) + " min)"
+      "  (−" + (s.rel ? s.rel.toFixed(0) + "%, " : "") + s.pp.toFixed(1) + " pp, " + s.label + ", acum " + Math.round(s.ageMin) + " min)"
     );
   }
   if (a.story) lines.push("", "🧭 Povestea: " + a.story);
-  if (a.score) lines.push("⭐ Scor semnal: " + a.score + "/10");
+  if (a.score) lines.push("⭐ Scor semnal: " + a.score + "/100");
   if (a.prevAlarm) {
     const p = a.prevAlarm;
     const hhmm = new Date(p.t * 1000).toLocaleTimeString("ro-RO", {
@@ -374,7 +385,7 @@ function alarmText(a) {
     lines.push(
       (p.reversed ? "↩️ RASTURNARE: " : "↩️ A mai fost o alarma pe meciul asta, in acelasi sens, ") +
       "la " + hhmm + ": " + p.name + " " + p.oldO.toFixed(2) + " → " + p.newO.toFixed(2) +
-      " (−" + p.pp.toFixed(1) + " pp" + (p.score ? ", scor " + p.score + "/10" : "") + ")." +
+      " (−" + p.pp.toFixed(1) + " pp" + (p.score ? ", scor " + p.score + "/100" : "") + ")." +
       (p.reversed ? " Directia s-a intors — linie instabila, prudenta mare." : "")
     );
   }
