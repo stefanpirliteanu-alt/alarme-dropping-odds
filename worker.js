@@ -333,7 +333,12 @@ function detect(board, kept, st, nowSec, pinnDrops) {
       else { score -= 5; pinn = false; }
     }
     score = Math.max(0, Math.min(100, Math.round(score)));
-    if (score < 50) { watches++; continue; }
+    // Prag diferentiat (28 dec: 50-59 a pierdut -5,59u, peste 60 a
+    // castigat; 45min-3h cea mai slaba categorie; deschidere mai
+    // zgomotoasa decat brusc)
+    let prag = minsToKo <= 45 ? 50 : minsToKo <= 180 ? 65 : 60;
+    if (top.label === "deschidere") prag += 5;
+    if (score < prag) { watches++; continue; }
     alarms.push({
       icon: SPORTS[m.sport] || "⚽", sport: m.sport || "soccer",
       home: m.home, away: m.away, league: m.league || "",
